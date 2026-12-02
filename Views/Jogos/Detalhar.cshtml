@@ -2,13 +2,11 @@
 @{
     ViewData["Title"] = @Model.Name;
 
-    // --- LÓGICA DE TRATAMENTO DE URL BLINDADA (SEM Uri) ---
     string videoEmbedUrl = null;
     if (!string.IsNullOrEmpty(Model.YoutubeUrl))
     {
         string rawUrl = Model.YoutubeUrl.Trim();
 
-        // Garante que a URL comece com protocolo para evitar links quebrados
         if (!rawUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
             !rawUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
@@ -51,11 +49,8 @@
         }
     }
 
-    bool hasDlcs = !string.IsNullOrEmpty(Model.DlcUrl1) ||
-                   !string.IsNullOrEmpty(Model.DlcUrl2) ||
-                   !string.IsNullOrEmpty(Model.DlcUrl3) ||
-                   !string.IsNullOrEmpty(Model.DlcUrl4);
-
+    var todasDlcs = Model.TodasDlcs;
+    bool hasDlcs = todasDlcs.Count > 0;
     bool hasMedia = !string.IsNullOrEmpty(videoEmbedUrl) || hasDlcs;
 
     var termoBusca = Context.Request.Query["termoBusca"];
@@ -216,7 +211,6 @@
                 </ul>
             </div>
 
-            @* SEÇÃO DE ANÁLISE COM AUTO-RESIZE *@
             <div class="card card-dark mb-4">
                 <div class="card-header text-center py-3">
                     <h5 class="m-0 fw-bold">Análise do Jogo</h5>
@@ -266,21 +260,13 @@
                         {
                             <h6 class="mb-3 mt-4 text-white-50">DLCs Completas</h6>
                             <div class="row">
-                                @if (!string.IsNullOrEmpty(Model.DlcUrl1))
+                                @for (int i = 0; i < todasDlcs.Count; i++)
                                 {
-                                    <div class="col-md-6 col-lg-3"><a href="#" data-bs-toggle="modal" data-bs-target="#imageModal" onclick="showImageInModal('@Model.DlcUrl1')"><img src="@Model.DlcUrl1" alt="DLC 1" class="dlc-image" /></a></div>
-                                }
-                                @if (!string.IsNullOrEmpty(Model.DlcUrl2))
-                                {
-                                    <div class="col-md-6 col-lg-3"><a href="#" data-bs-toggle="modal" data-bs-target="#imageModal" onclick="showImageInModal('@Model.DlcUrl2')"><img src="@Model.DlcUrl2" alt="DLC 2" class="dlc-image" /></a></div>
-                                }
-                                @if (!string.IsNullOrEmpty(Model.DlcUrl3))
-                                {
-                                    <div class="col-md-6 col-lg-3"><a href="#" data-bs-toggle="modal" data-bs-target="#imageModal" onclick="showImageInModal('@Model.DlcUrl3')"><img src="@Model.DlcUrl3" alt="DLC 3" class="dlc-image" /></a></div>
-                                }
-                                @if (!string.IsNullOrEmpty(Model.DlcUrl4))
-                                {
-                                    <div class="col-md-6 col-lg-3"><a href="#" data-bs-toggle="modal" data-bs-target="#imageModal" onclick="showImageInModal('@Model.DlcUrl4')"><img src="@Model.DlcUrl4" alt="DLC 4" class="dlc-image" /></a></div>
+                                    <div class="col-md-6 col-lg-3">
+                                        <a href="#" data-bs-toggle="modal" data-bs-target="#imageModal" onclick="showImageInModal('@todasDlcs[i]')">
+                                            <img src="@todasDlcs[i]" alt="DLC @(i + 1)" class="dlc-image" />
+                                        </a>
+                                    </div>
                                 }
                             </div>
                         }

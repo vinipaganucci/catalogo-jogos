@@ -7,6 +7,12 @@
     var sortOrder = Context.Request.Query["sortOrder"];
     var filtroAno = Context.Request.Query["filtroAno"];
     var filtroNaoZerados = Context.Request.Query["filtroNaoZerados"];
+
+    var dlcsIniciais = Model.TodasDlcs;
+    while (dlcsIniciais.Count < 4)
+    {
+        dlcsIniciais.Add("");
+    }
 }
 
 <style>
@@ -49,6 +55,7 @@
               method="post">
 
             <input type="hidden" asp-for="Id" />
+            <input type="hidden" asp-for="Analise" />
 
             <div class="mb-3 row align-items-center">
                 <label class="col-sm-5 col-form-label" asp-for="Name">Título:</label>
@@ -96,30 +103,31 @@
                     <input type="text" class="form-control" asp-for="CoverUrl" placeholder="http://..." />
                 </div>
             </div>
-            <div class="mb-3 row align-items-center">
-                <label class="col-sm-5 col-form-label" asp-for="DlcUrl1">URL Foto DLC 1:</label>
-                <div class="col-sm-7">
-                    <input type="text" class="form-control" asp-for="DlcUrl1" placeholder="http://..." />
+
+            <div id="dlcs-container">
+                @for (int i = 0; i < dlcsIniciais.Count; i++)
+                {
+                    <div class="mb-3 row align-items-center dlc-row">
+                        <label class="col-sm-5 col-form-label dlc-label">URL Foto DLC @(i + 1):</label>
+                        <div class="col-sm-7 d-flex gap-1">
+                            <input type="text" class="form-control" name="Dlcs" value="@dlcsIniciais[i]" placeholder="http://..." />
+                            @if (i >= 4)
+                            {
+                                <button type="button" class="btn btn-outline-danger btn-sm px-2" onclick="removerDlc(this)" title="Remover campo">&times;</button>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+
+            <div class="mb-3 row">
+                <div class="offset-sm-5 col-sm-7">
+                    <button type="button" class="btn btn-outline-info btn-sm w-100 fw-semibold" onclick="adicionarDlc()">
+                        + Adicionar campo de DLC
+                    </button>
                 </div>
             </div>
-            <div class="mb-3 row align-items-center">
-                <label class="col-sm-5 col-form-label" asp-for="DlcUrl2">URL Foto DLC 2:</label>
-                <div class="col-sm-7">
-                    <input type="text" class="form-control" asp-for="DlcUrl2" placeholder="http://..." />
-                </div>
-            </div>
-            <div class="mb-3 row align-items-center">
-                <label class="col-sm-5 col-form-label" asp-for="DlcUrl3">URL Foto DLC 3:</label>
-                <div class="col-sm-7">
-                    <input type="text" class="form-control" asp-for="DlcUrl3" placeholder="http://..." />
-                </div>
-            </div>
-            <div class="mb-3 row align-items-center">
-                <label class="col-sm-5 col-form-label" asp-for="DlcUrl4">URL Foto DLC 4:</label>
-                <div class="col-sm-7">
-                    <input type="text" class="form-control" asp-for="DlcUrl4" placeholder="http://..." />
-                </div>
-            </div>
+
             <div class="mb-3 row align-items-center">
                 <label class="col-sm-5 col-form-label" asp-for="YoutubeUrl">URL do YouTube:</label>
                 <div class="col-sm-7">
@@ -169,6 +177,37 @@
 
 @section Scripts {
     <script>
+        function adicionarDlc() {
+            const container = document.getElementById('dlcs-container');
+            const totalAtual = container.querySelectorAll('.dlc-row').length;
+            const novoNumero = totalAtual + 1;
+
+            const divRow = document.createElement('div');
+            divRow.className = 'mb-3 row align-items-center dlc-row';
+            divRow.innerHTML = `
+                <label class="col-sm-5 col-form-label dlc-label">URL Foto DLC ${novoNumero}:</label>
+                <div class="col-sm-7 d-flex gap-1">
+                    <input type="text" class="form-control" name="Dlcs" placeholder="http://..." />
+                    <button type="button" class="btn btn-outline-danger btn-sm px-2" onclick="removerDlc(this)" title="Remover campo">&times;</button>
+                </div>
+            `;
+
+            container.appendChild(divRow);
+        }
+
+        function removerDlc(botao) {
+            const row = botao.closest('.dlc-row');
+            row.remove();
+            renumerarDlcs();
+        }
+
+        function renumerarDlcs() {
+            const labels = document.querySelectorAll('#dlcs-container .dlc-label');
+            labels.forEach((label, index) => {
+                label.textContent = `URL Foto DLC ${index + 1}:`;
+            });
+        }
+
         document.addEventListener('DOMContentLoaded', function() {
             var yearSelect = document.getElementById('selectYear');
             var lastFinishedContainer = document.getElementById('lastFinishedContainer');
