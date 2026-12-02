@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace catalogo_jogos.Controllers
 {
@@ -10,37 +11,48 @@ namespace catalogo_jogos.Controllers
     {
         private readonly string _connectionString = "Data Source=meubanco.db";
 
-        // Tela Principal
+        private void GarantirColunasBanco(SqliteConnection connection)
+        {
+            string[] alterQueries = {
+                "ALTER TABLE Games ADD COLUMN Platinado INTEGER DEFAULT 0",
+                "ALTER TABLE Games ADD COLUMN Analise TEXT DEFAULT ''",
+                "ALTER TABLE Games ADD COLUMN DlcsExtras TEXT DEFAULT ''"
+            };
+
+            foreach (var query in alterQueries)
+            {
+                try
+                {
+                    using var cmd = connection.CreateCommand();
+                    cmd.CommandText = query;
+                    cmd.ExecuteNonQuery();
+                }
+                catch (SqliteException ex)
+                {
+                    if (!ex.Message.Contains("duplicate column name")) throw;
+                }
+            }
+        }
+
+        private List<string> ParseDlcsExtras(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return new List<string>();
+            return raw.Split(new[] { '\n', '\r', '|' }, StringSplitOptions.RemoveEmptyEntries)
+                      .Select(x => x.Trim())
+                      .Where(x => !string.IsNullOrEmpty(x))
+                      .ToList();
+        }
+
         public IActionResult Index()
         {
             return View();
         }
 
-        // Tela de edição dos jogos
         public IActionResult TelaEdicao(int id)
         {
-            using var connectionCheck = new SqliteConnection(_connectionString);
-            connectionCheck.Open();
-            try
-            {
-                var alterCommand = connectionCheck.CreateCommand();
-                alterCommand.CommandText = "ALTER TABLE Games ADD COLUMN Platinado INTEGER DEFAULT 0";
-                alterCommand.ExecuteNonQuery();
-            }
-            catch (SqliteException ex) { if (!ex.Message.Contains("duplicate column name")) throw; }
-
-            try
-            {
-                var alterAnalise = connectionCheck.CreateCommand();
-                alterAnalise.CommandText = "ALTER TABLE Games ADD COLUMN Analise TEXT DEFAULT ''";
-                alterAnalise.ExecuteNonQuery();
-            }
-            catch (SqliteException ex) { if (!ex.Message.Contains("duplicate column name")) throw; }
-
-            connectionCheck.Close();
-
             using var connection = new SqliteConnection(_connectionString);
             connection.Open();
+            GarantirColunasBanco(connection);
 
             var command = connection.CreateCommand();
             command.CommandText = @"
@@ -51,7 +63,8 @@ namespace catalogo_jogos.Controllers
                        NULLIF(Analise, ''), 
                        (SELECT g2.Analise FROM Games g2 WHERE g2.Name = Games.Name AND g2.Analise IS NOT NULL AND g2.Analise != '' ORDER BY g2.Id DESC LIMIT 1),
                        ''
-                   ) AS AnaliseHerdada
+                   ) AS AnaliseHerdada,
+                   DlcsExtras
             FROM Games
             WHERE Id = $id";
 
@@ -77,7 +90,8 @@ namespace catalogo_jogos.Controllers
                     DlcUrl4 = reader.IsDBNull(12) ? "" : reader.GetString(12),
                     YoutubeUrl = reader.IsDBNull(13) ? "" : reader.GetString(13),
                     Platinado = reader.GetBoolean(14),
-                    Analise = reader.IsDBNull(15) ? "" : reader.GetString(15)
+                    Analise = reader.IsDBNull(15) ? "" : reader.GetString(15),
+                    Dlcs = ParseDlcsExtras(reader.IsDBNull(16) ? "" : reader.GetString(16))
                 };
                 return View(jogo);
             }
@@ -85,7 +99,6 @@ namespace catalogo_jogos.Controllers
             return NotFound();
         }
 
-        // Exclui o jogo e atualiza o antecessor como último se necessário
         [HttpPost]
         public IActionResult ExcluirJogo(int id)
         {
@@ -95,7 +108,6 @@ namespace catalogo_jogos.Controllers
             var transaction = connection.BeginTransaction();
             try
             {
-                // Verifica se o jogo excluído era o último zerado
                 var checkCmd = connection.CreateCommand();
                 checkCmd.Transaction = transaction;
                 checkCmd.CommandText = "SELECT IsLastFinished FROM Games WHERE Id = $id";
@@ -103,14 +115,12 @@ namespace catalogo_jogos.Controllers
                 var wasLastFinishedObj = checkCmd.ExecuteScalar();
                 bool wasLastFinished = wasLastFinishedObj != null && Convert.ToBoolean(wasLastFinishedObj);
 
-                // Exclui o jogo
                 var command = connection.CreateCommand();
                 command.Transaction = transaction;
                 command.CommandText = "DELETE FROM Games WHERE Id = $id";
                 command.Parameters.AddWithValue("$id", id);
                 command.ExecuteNonQuery();
 
-                // Se era o último zerado, define o antecessor mais recente (zerado) como último zerado
                 if (wasLastFinished)
                 {
                     var updatePrevCmd = connection.CreateCommand();
@@ -139,7 +149,6 @@ namespace catalogo_jogos.Controllers
             return RedirectToAction("ListaJogos");
         }
 
-        // SALVA O JOGO NO INDEX
         [HttpPost]
         public IActionResult SaveGame(Jogo model)
         {
@@ -153,25 +162,11 @@ namespace catalogo_jogos.Controllers
                     FinishedInThisYear INTEGER, Grade TEXT, IsLastFinished INTEGER DEFAULT 0,
                     Ordem INTEGER DEFAULT 0, CoverUrl TEXT DEFAULT '', DlcUrl1 TEXT DEFAULT '', 
                     DlcUrl2 TEXT DEFAULT '', DlcUrl3 TEXT DEFAULT '', DlcUrl4 TEXT DEFAULT '', 
-                    YoutubeUrl TEXT DEFAULT '', Platinado INTEGER DEFAULT 0, Analise TEXT DEFAULT ''
+                    YoutubeUrl TEXT DEFAULT '', Platinado INTEGER DEFAULT 0, Analise TEXT DEFAULT '',
+                    DlcsExtras TEXT DEFAULT ''
                 );";
             createCommand.ExecuteNonQuery();
-
-            try
-            {
-                var alterCommand = connection.CreateCommand();
-                alterCommand.CommandText = "ALTER TABLE Games ADD COLUMN Platinado INTEGER DEFAULT 0";
-                alterCommand.ExecuteNonQuery();
-            }
-            catch (SqliteException ex) { if (!ex.Message.Contains("duplicate column name")) throw; }
-
-            try
-            {
-                var alterAnalise = connection.CreateCommand();
-                alterAnalise.CommandText = "ALTER TABLE Games ADD COLUMN Analise TEXT DEFAULT ''";
-                alterAnalise.ExecuteNonQuery();
-            }
-            catch (SqliteException ex) { if (!ex.Message.Contains("duplicate column name")) throw; }
+            GarantirColunasBanco(connection);
 
             var transaction = connection.BeginTransaction();
             try
@@ -186,13 +181,14 @@ namespace catalogo_jogos.Controllers
 
                 string coverUrlHerdada = "";
                 string dlc1Herdada = "", dlc2Herdada = "", dlc3Herdada = "", dlc4Herdada = "";
+                string dlcsExtrasHerdada = "";
                 string youtubeHerdada = "";
                 string analiseHerdada = "";
 
                 var searchExisting = connection.CreateCommand();
                 searchExisting.Transaction = transaction;
                 searchExisting.CommandText = @"
-                    SELECT CoverUrl, DlcUrl1, DlcUrl2, DlcUrl3, DlcUrl4, YoutubeUrl, Analise 
+                    SELECT CoverUrl, DlcUrl1, DlcUrl2, DlcUrl3, DlcUrl4, YoutubeUrl, Analise, DlcsExtras 
                     FROM Games 
                     WHERE Name = $name 
                     ORDER BY Id DESC LIMIT 1";
@@ -209,14 +205,15 @@ namespace catalogo_jogos.Controllers
                         dlc4Herdada = readerExisting.IsDBNull(4) ? "" : readerExisting.GetString(4);
                         youtubeHerdada = readerExisting.IsDBNull(5) ? "" : readerExisting.GetString(5);
                         analiseHerdada = readerExisting.IsDBNull(6) ? "" : readerExisting.GetString(6);
+                        dlcsExtrasHerdada = readerExisting.IsDBNull(7) ? "" : readerExisting.GetString(7);
                     }
                 }
 
                 var command = connection.CreateCommand();
                 command.Transaction = transaction;
                 command.CommandText = @"
-                    INSERT INTO Games (Name, Year, FinishedInThisYear, Grade, IsLastFinished, Platinado, CoverUrl, DlcUrl1, DlcUrl2, DlcUrl3, DlcUrl4, YoutubeUrl, Analise)
-                    VALUES ($name, $year, $finished, $grade, $islastfinished, $platinado, $cover, $dlc1, $dlc2, $dlc3, $dlc4, $youtube, $analise);";
+                    INSERT INTO Games (Name, Year, FinishedInThisYear, Grade, IsLastFinished, Platinado, CoverUrl, DlcUrl1, DlcUrl2, DlcUrl3, DlcUrl4, YoutubeUrl, Analise, DlcsExtras)
+                    VALUES ($name,$year, $finished,$grade, $islastfinished,$platinado, $cover,$dlc1, $dlc2,$dlc3, $dlc4,$youtube, $analise,$dlcsExtras);";
 
                 command.Parameters.AddWithValue("$name", model.Name ?? "");
                 command.Parameters.AddWithValue("$year", model.Year);
@@ -231,6 +228,7 @@ namespace catalogo_jogos.Controllers
                 command.Parameters.AddWithValue("$dlc4", dlc4Herdada);
                 command.Parameters.AddWithValue("$youtube", youtubeHerdada);
                 command.Parameters.AddWithValue("$analise", analiseHerdada);
+                command.Parameters.AddWithValue("$dlcsExtras", dlcsExtrasHerdada);
 
                 command.ExecuteNonQuery();
 
@@ -242,7 +240,7 @@ namespace catalogo_jogos.Controllers
 
                 var updateOrdemCommand = connection.CreateCommand();
                 updateOrdemCommand.Transaction = transaction;
-                updateOrdemCommand.CommandText = "UPDATE Games SET Ordem = $id WHERE Id = $id";
+                updateOrdemCommand.CommandText = "UPDATE Games SET Ordem = $id WHERE Id =$id";
                 updateOrdemCommand.Parameters.AddWithValue("$id", lastId);
                 updateOrdemCommand.ExecuteNonQuery();
 
@@ -258,7 +256,6 @@ namespace catalogo_jogos.Controllers
             return View("Index");
         }
 
-        // EDITAR JOGO
         [HttpPost]
         public IActionResult AtualizarObjetoJogo(Jogo model)
         {
@@ -267,8 +264,20 @@ namespace catalogo_jogos.Controllers
             var filtroAno = Request.Query["filtroAno"];
             var filtroNaoZerados = Request.Query["filtroNaoZerados"];
 
+            var todasUrls = (model.Dlcs ?? new List<string>())
+                .Where(u => !string.IsNullOrWhiteSpace(u))
+                .Select(u => u.Trim())
+                .ToList();
+
+            string dlc1 = todasUrls.Count > 0 ? todasUrls[0] : "";
+            string dlc2 = todasUrls.Count > 1 ? todasUrls[1] : "";
+            string dlc3 = todasUrls.Count > 2 ? todasUrls[2] : "";
+            string dlc4 = todasUrls.Count > 3 ? todasUrls[3] : "";
+            string dlcsExtras = todasUrls.Count > 4 ? string.Join("|", todasUrls.Skip(4)) : "";
+
             using var connection = new SqliteConnection(_connectionString);
             connection.Open();
+            GarantirColunasBanco(connection);
             var transaction = connection.BeginTransaction();
 
             try
@@ -285,11 +294,11 @@ namespace catalogo_jogos.Controllers
                 command.Transaction = transaction;
                 command.CommandText = @"
                     UPDATE Games
-                    SET Name = $name, Year = $year, FinishedInThisYear = $finished, 
-                        Grade = $grade, IsLastFinished = $islastfinished, Ordem = $ordem,
-                        CoverUrl = $coverurl, DlcUrl1 = $dlc1, DlcUrl2 = $dlc2, 
-                        DlcUrl3 = $dlc3, DlcUrl4 = $dlc4, YoutubeUrl = $youtubeurl,
-                        Platinado = $platinado, Analise = $analise
+                    SET Name = $name, Year = $year, FinishedInThisYear =$finished, 
+                        Grade = $grade, IsLastFinished = $islastfinished, Ordem =$ordem,
+                        CoverUrl = $coverurl, DlcUrl1 = $dlc1, DlcUrl2 =$dlc2, 
+                        DlcUrl3 = $dlc3, DlcUrl4 = $dlc4, DlcsExtras =$dlcsExtras,
+                        YoutubeUrl = $youtubeurl, Platinado = $platinado, Analise =$analise
                     WHERE Id = $id";
 
                 command.Parameters.AddWithValue("$id", model.Id);
@@ -300,10 +309,11 @@ namespace catalogo_jogos.Controllers
                 command.Parameters.AddWithValue("$islastfinished", model.IsLastFinished);
                 command.Parameters.AddWithValue("$ordem", model.Ordem);
                 command.Parameters.AddWithValue("$coverurl", model.CoverUrl ?? "");
-                command.Parameters.AddWithValue("$dlc1", model.DlcUrl1 ?? "");
-                command.Parameters.AddWithValue("$dlc2", model.DlcUrl2 ?? "");
-                command.Parameters.AddWithValue("$dlc3", model.DlcUrl3 ?? "");
-                command.Parameters.AddWithValue("$dlc4", model.DlcUrl4 ?? "");
+                command.Parameters.AddWithValue("$dlc1", dlc1);
+                command.Parameters.AddWithValue("$dlc2", dlc2);
+                command.Parameters.AddWithValue("$dlc3", dlc3);
+                command.Parameters.AddWithValue("$dlc4", dlc4);
+                command.Parameters.AddWithValue("$dlcsExtras", dlcsExtras);
                 command.Parameters.AddWithValue("$youtubeurl", model.YoutubeUrl ?? "");
                 command.Parameters.AddWithValue("$platinado", model.Platinado);
                 command.Parameters.AddWithValue("$analise", model.Analise ?? "");
@@ -314,15 +324,17 @@ namespace catalogo_jogos.Controllers
                 propagateCommand.Transaction = transaction;
                 propagateCommand.CommandText = @"
                     UPDATE Games
-                    SET CoverUrl = $coverurl, DlcUrl1 = $dlc1, DlcUrl2 = $dlc2, 
-                        DlcUrl3 = $dlc3, DlcUrl4 = $dlc4, YoutubeUrl = $youtubeurl, Analise = $analise
+                    SET CoverUrl = $coverurl, DlcUrl1 = $dlc1, DlcUrl2 =$dlc2, 
+                        DlcUrl3 = $dlc3, DlcUrl4 = $dlc4, DlcsExtras =$dlcsExtras,
+                        YoutubeUrl = $youtubeurl, Analise =$analise
                     WHERE Name = $name";
 
                 propagateCommand.Parameters.AddWithValue("$coverurl", model.CoverUrl ?? "");
-                propagateCommand.Parameters.AddWithValue("$dlc1", model.DlcUrl1 ?? "");
-                propagateCommand.Parameters.AddWithValue("$dlc2", model.DlcUrl2 ?? "");
-                propagateCommand.Parameters.AddWithValue("$dlc3", model.DlcUrl3 ?? "");
-                propagateCommand.Parameters.AddWithValue("$dlc4", model.DlcUrl4 ?? "");
+                propagateCommand.Parameters.AddWithValue("$dlc1", dlc1);
+                propagateCommand.Parameters.AddWithValue("$dlc2", dlc2);
+                propagateCommand.Parameters.AddWithValue("$dlc3", dlc3);
+                propagateCommand.Parameters.AddWithValue("$dlc4", dlc4);
+                propagateCommand.Parameters.AddWithValue("$dlcsExtras", dlcsExtras);
                 propagateCommand.Parameters.AddWithValue("$youtubeurl", model.YoutubeUrl ?? "");
                 propagateCommand.Parameters.AddWithValue("$analise", model.Analise ?? "");
                 propagateCommand.Parameters.AddWithValue("$name", model.Name ?? "");
@@ -349,7 +361,6 @@ namespace catalogo_jogos.Controllers
             });
         }
 
-        // SALVAR ANÁLISE
         [HttpPost]
         public IActionResult SalvarAnalise(int id, string analise)
         {
@@ -372,7 +383,7 @@ namespace catalogo_jogos.Controllers
 
                 var updateCmd = connection.CreateCommand();
                 updateCmd.Transaction = transaction;
-                updateCmd.CommandText = "UPDATE Games SET Analise = $analise WHERE Name = $name";
+                updateCmd.CommandText = "UPDATE Games SET Analise = $analise WHERE Name =$name";
                 updateCmd.Parameters.AddWithValue("$analise", analise ?? "");
                 updateCmd.Parameters.AddWithValue("$name", gameName);
                 updateCmd.ExecuteNonQuery();
@@ -388,7 +399,6 @@ namespace catalogo_jogos.Controllers
             return RedirectToAction("Detalhar", new { id, termoBusca, sortOrder, filtroAno, filtroNaoZerados });
         }
 
-        // MÉTODO 'ESTATISTICAS' CORRIGIDO PARA BUSCAR O ANTECESSOR SE O ÚLTIMO FOR EXCLUÍDO
         public IActionResult Estatisticas()
         {
             int quantidadeJogosZerados = ConsultarQuantidadeDeJogosZerados();
@@ -402,7 +412,6 @@ namespace catalogo_jogos.Controllers
             using var connection = new SqliteConnection(_connectionString);
             connection.Open();
 
-            // Tenta buscar por IsLastFinished = 1 ou cai de volta para o antecessor mais recente que esteja zerado
             var cmdLastGame = connection.CreateCommand();
             cmdLastGame.CommandText = @"
                 SELECT Name, Year 
@@ -448,31 +457,11 @@ namespace catalogo_jogos.Controllers
             return View(viewModel);
         }
 
-        // MÉTODO 'DETALHAR'
         public IActionResult Detalhar(int id)
         {
-            using (var connectionCheck = new SqliteConnection(_connectionString))
-            {
-                connectionCheck.Open();
-                try
-                {
-                    var alterCommand = connectionCheck.CreateCommand();
-                    alterCommand.CommandText = "ALTER TABLE Games ADD COLUMN Platinado INTEGER DEFAULT 0";
-                    alterCommand.ExecuteNonQuery();
-                }
-                catch (SqliteException ex) { if (!ex.Message.Contains("duplicate column name")) throw; }
-
-                try
-                {
-                    var alterAnalise = connectionCheck.CreateCommand();
-                    alterAnalise.CommandText = "ALTER TABLE Games ADD COLUMN Analise TEXT DEFAULT ''";
-                    alterAnalise.ExecuteNonQuery();
-                }
-                catch (SqliteException ex) { if (!ex.Message.Contains("duplicate column name")) throw; }
-            }
-
             using var connection = new SqliteConnection(_connectionString);
             connection.Open();
+            GarantirColunasBanco(connection);
 
             var command = connection.CreateCommand();
             command.CommandText = @"
@@ -483,7 +472,8 @@ namespace catalogo_jogos.Controllers
                        NULLIF(Analise, ''), 
                        (SELECT g2.Analise FROM Games g2 WHERE g2.Name = Games.Name AND g2.Analise IS NOT NULL AND g2.Analise != '' ORDER BY g2.Id DESC LIMIT 1),
                        ''
-                   ) AS AnaliseHerdada
+                   ) AS AnaliseHerdada,
+                   DlcsExtras
             FROM Games
             WHERE Id = $id";
 
@@ -509,7 +499,8 @@ namespace catalogo_jogos.Controllers
                     DlcUrl4 = reader.IsDBNull(12) ? "" : reader.GetString(12),
                     YoutubeUrl = reader.IsDBNull(13) ? "" : reader.GetString(13),
                     Platinado = reader.GetBoolean(14),
-                    Analise = reader.IsDBNull(15) ? "" : reader.GetString(15)
+                    Analise = reader.IsDBNull(15) ? "" : reader.GetString(15),
+                    Dlcs = ParseDlcsExtras(reader.IsDBNull(16) ? "" : reader.GetString(16))
                 };
                 return View(jogo);
             }
@@ -517,7 +508,6 @@ namespace catalogo_jogos.Controllers
             return NotFound();
         }
 
-        // MÉTODO 'SALVAR ORDEM LOTE'
         [HttpPost]
         public IActionResult SalvarOrdemLote(Dictionary<int, int> ordemValores)
         {
@@ -531,7 +521,7 @@ namespace catalogo_jogos.Controllers
                 {
                     var command = connection.CreateCommand();
                     command.Transaction = transaction;
-                    command.CommandText = "UPDATE Games SET Ordem = $ordem WHERE Id = $id";
+                    command.CommandText = "UPDATE Games SET Ordem = $ordem WHERE Id =$id";
                     command.Parameters.AddWithValue("$ordem", par.Value);
                     command.Parameters.AddWithValue("$id", par.Key);
                     command.ExecuteNonQuery();
@@ -549,7 +539,6 @@ namespace catalogo_jogos.Controllers
             return RedirectToAction("ListaJogos");
         }
 
-        // MÉTODO 'LISTAJOGOS'
         public IActionResult ListaJogos(string termoBusca, string sortOrder, int? filtroAno, bool? filtroNaoZerados, bool? filtroPlatinados, bool? unicos)
         {
             var listaJogos = new List<Jogo>();
@@ -582,7 +571,7 @@ namespace catalogo_jogos.Controllers
             if (!string.IsNullOrEmpty(termoBusca))
             {
                 command.Parameters.AddWithValue("$termoBusca", $"%{termoBusca}%");
-                whereClauses.Add("(Name LIKE $termoBusca OR CAST(Year AS TEXT) LIKE $termoBusca OR Grade LIKE $termoBusca)");
+                whereClauses.Add("(Name LIKE $termoBusca OR CAST(Year AS TEXT) LIKE $termoBusca OR Grade LIKE$termoBusca)");
             }
             if (filtroAno.HasValue)
             {
