@@ -79,26 +79,25 @@
         background-color: #2c3034 !important;
     }
 
-    .img-capa {
-        width: 46px;
-        height: auto;
-        max-height: 68px;
-        border-radius: 4px;
-        border: none;
-        background-color: transparent;
-        pointer-events: none;
-        display: block;
-        margin: 0 auto;
-        transform: translateZ(0);
-        backface-visibility: hidden;
-    }
-
     .col-id {
         width: 40px;
     }
 
     .col-capa {
-        width: 55px;
+        width: 64px;
+    }
+
+    .img-capa {
+        width: 50px;
+        height: 68px;
+        object-fit: cover;
+        object-position: center top;
+        border-radius: 5px;
+        border: none;
+        background-color: #141414;
+        pointer-events: none;
+        display: block;
+        margin: 0 auto;
     }
 
     .col-nome {
@@ -197,7 +196,7 @@
                             <td class="col-capa">
                                 @if (!string.IsNullOrEmpty(r.CoverUrl))
                                 {
-                                    <img src="@r.CoverUrl" class="img-capa" alt="Capa" />
+                                    <img src="@r.CoverUrl" data-src="@r.CoverUrl" class="img-capa" alt="Capa" />
                                 }
                                 else
                                 {
@@ -227,7 +226,6 @@
 </div>
 
 @section Scripts {
-    <!-- CDN do SortableJS para Drag and Drop fluido -->
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 
     <script>
@@ -239,7 +237,68 @@
             }
         }
 
+        // REDUÇÃO PROGRESSIVA EM CANVAS PARA ELIMINAR SERRILHADO
+        function suavizarCapa(imgElement) {
+            const url = imgElement.getAttribute('data-src');
+            if (!url) return;
+
+            const tempImg = new Image();
+            tempImg.crossOrigin = 'Anonymous';
+            tempImg.onload = function () {
+                try {
+                    const targetWidth = 100; // 2x Retina para caixa de 50px
+                    if (tempImg.width <= targetWidth) return;
+
+                    let curWidth = tempImg.width;
+                    let curHeight = tempImg.height;
+
+                    let canvas = document.createElement('canvas');
+                    let ctx = canvas.getContext('2d');
+                    canvas.width = curWidth;
+                    canvas.height = curHeight;
+                    ctx.imageSmoothingEnabled = true;
+                    ctx.imageSmoothingQuality = 'high';
+                    ctx.drawImage(tempImg, 0, 0, curWidth, curHeight);
+
+                    // Reduz pela metade em etapas até chegar perto de 100px
+                    while (curWidth * 0.5 > targetWidth) {
+                        const nextWidth = Math.floor(curWidth * 0.5);
+                        const nextHeight = Math.floor(curHeight * 0.5);
+
+                        const stepCanvas = document.createElement('canvas');
+                        const stepCtx = stepCanvas.getContext('2d');
+                        stepCanvas.width = nextWidth;
+                        stepCanvas.height = nextHeight;
+                        stepCtx.imageSmoothingEnabled = true;
+                        stepCtx.imageSmoothingQuality = 'high';
+                        stepCtx.drawImage(canvas, 0, 0, curWidth, curHeight, 0, 0, nextWidth, nextHeight);
+
+                        canvas = stepCanvas;
+                        curWidth = nextWidth;
+                        curHeight = nextHeight;
+                    }
+
+                    // Passo final exato para 100px de largura mantendo proporção
+                    const finalHeight = Math.round((targetWidth / curWidth) * curHeight);
+                    const finalCanvas = document.createElement('canvas');
+                    const finalCtx = finalCanvas.getContext('2d');
+                    finalCanvas.width = targetWidth;
+                    finalCanvas.height = finalHeight;
+                    finalCtx.imageSmoothingEnabled = true;
+                    finalCtx.imageSmoothingQuality = 'high';
+                    finalCtx.drawImage(canvas, 0, 0, curWidth, curHeight, 0, 0, targetWidth, finalHeight);
+
+                    imgElement.src = finalCanvas.toDataURL('image/jpeg', 0.92);
+                } catch (err) {
+                    // Caso o domínio externo bloqueie CORS, mantém a URL original silenciosamente
+                }
+            };
+            tempImg.src = url;
+        }
+
         document.addEventListener('DOMContentLoaded', function () {
+            document.querySelectorAll('img.img-capa').forEach(suavizarCapa);
+
             const tbody = document.getElementById('tabelaJogosBody');
 
             if (tbody) {
@@ -247,10 +306,9 @@
                     animation: 150,
                     ghostClass: 'sortable-ghost',
                     chosenClass: 'sortable-chosen',
-                    filter: '.btn-group, input, a, button', // Impede que clicar nos botões ou inputs acione o drag
+                    filter: '.btn-group, input, a, button',
                     preventOnFilter: false,
                     onEnd: function () {
-                        // Atualiza os inputs numéricos de ordem sequencialmente (0, 1, 2, 3...)
                         const inputs = tbody.querySelectorAll('.input-ordem');
                         inputs.forEach((input, index) => {
                             input.value = index;
