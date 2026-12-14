@@ -571,7 +571,7 @@ namespace catalogo_jogos.Controllers
             if (!string.IsNullOrEmpty(termoBusca))
             {
                 command.Parameters.AddWithValue("$termoBusca", $"%{termoBusca}%");
-                whereClauses.Add("(Name LIKE $termoBusca OR CAST(Year AS TEXT) LIKE $termoBusca OR Grade LIKE$termoBusca)");
+                whereClauses.Add("(Name LIKE $termoBusca OR CAST(Year AS TEXT) LIKE $termoBusca OR Grade LIKE $termoBusca)");
             }
             if (filtroAno.HasValue)
             {
